@@ -1,0 +1,375 @@
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_ADDRESS 0x3C
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+
+// Eye parameters
+int eyeRadius = 15;
+int pupilRadius = 4;
+int leftEyeX = 40;
+int rightEyeX = 88;
+int eyeY = 32;
+
+// Animation states
+float leftPupilX = 0, leftPupilY = 0;
+float rightPupilX = 0, rightPupilY = 0;
+float targetX = 0, targetY = 0;
+
+// Timing
+unsigned long lastBlink = 0;
+unsigned long lastMove = 0;
+unsigned long lastExpressionChange = 0;
+bool leftBlinking = false, rightBlinking = false;
+int leftBlinkStart = 0, rightBlinkStart = 0;
+
+// Emotional Expressions
+enum Emotion { NEUTRAL, HAPPY, SAD, ANGRY, SURPRISED, SLEEPY };
+Emotion currentEmotion = NEUTRAL;
+int emotionDuration = 5000; // 5 seconds per emotion
+
+void setup() {
+  Serial.begin(115200);
+  
+  // Initialize I2C with SDA=7, SCL=6
+  Wire.begin(7, 6);
+  
+  if(!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDRESS)) {
+    Serial.println(F("SSD1306 allocation failed"));
+    for(;;);
+  }
+  
+  display.clearDisplay();
+  display.display();
+  Serial.println("Dual Eyes with Emotions Started!");
+  randomSeed(analogRead(0));
+}
+
+void loop() {
+  unsigned long currentTime = millis();
+  
+  handleEmotions(currentTime);
+  handleBlinking(currentTime);
+  handleEyeMovement(currentTime);
+  drawTwoEyes();
+  
+  delay(33); // ~30 FPS
+}
+
+void handleEmotions(unsigned long currentTime) {
+  // Change emotion every few seconds
+  if (currentTime - lastExpressionChange > emotionDuration) {
+    switchToRandomEmotion();
+    lastExpressionChange = currentTime;
+  }
+}
+
+void switchToRandomEmotion() {
+  Emotion newEmotion;
+  do {
+    newEmotion = (Emotion)random(0, 6); // 0-5
+  } while (newEmotion == currentEmotion);
+  
+  currentEmotion = newEmotion;
+  applyEmotionSettings();
+  
+  Serial.print("Switched to emotion: ");
+  Serial.println(getEmotionName(currentEmotion));
+}
+
+String getEmotionName(Emotion e) {
+  switch(e) {
+    case NEUTRAL: return "NEUTRAL";
+    case HAPPY: return "HAPPY";
+    case SAD: return "SAD";
+    case ANGRY: return "ANGRY";
+    case SURPRISED: return "SURPRISED";
+    case SLEEPY: return "SLEEPY";
+    default: return "UNKNOWN";
+  }
+}
+
+void applyEmotionSettings() {
+  switch(currentEmotion) {
+    case NEUTRAL:
+      eyeRadius = 15;
+      pupilRadius = 4;
+      emotionDuration = 4000;
+      break;
+      
+    case HAPPY:
+      eyeRadius = 12;
+      pupilRadius = 4;
+      emotionDuration = 3000;
+      break;
+      
+    case SAD:
+      eyeRadius = 13;
+      pupilRadius = 3;
+      emotionDuration = 5000;
+      break;
+      
+    case ANGRY:
+      eyeRadius = 10;
+      pupilRadius = 3;
+      emotionDuration = 3000;
+      break;
+      
+    case SURPRISED:
+      eyeRadius = 18;
+      pupilRadius = 2;
+      emotionDuration = 2000;
+      break;
+      
+    case SLEEPY:
+      eyeRadius = 8;
+      pupilRadius = 2;
+      emotionDuration = 6000;
+      break;
+  }
+}
+
+void handleBlinking(unsigned long currentTime) {
+  // Adjust blink frequency based on emotion
+  int blinkInterval;
+  switch(currentEmotion) {
+    case SURPRISED: blinkInterval = 8000; break; // Rare blinks
+    case ANGRY: blinkInterval = 2000; break;     // Frequent blinks
+    case SLEEPY: blinkInterval = 1000; break;    // Very frequent blinks
+    default: blinkInterval = 4000; break;
+  }
+
+  // Left eye blink
+  if (!leftBlinking && (currentTime - lastBlink > random(blinkInterval, blinkInterval + 2000))) {
+    leftBlinking = true;
+    leftBlinkStart = currentTime;
+    lastBlink = currentTime;
+    
+    // Right eye often blinks shortly after
+    if (random(0, 100) > 40) {
+      rightBlinking = true;
+      rightBlinkStart = currentTime + random(30, 150);
+    }
+  }
+  
+  // End blinks
+  if (leftBlinking && (currentTime - leftBlinkStart > 120)) {
+    leftBlinking = false;
+  }
+  if (rightBlinking && (currentTime - rightBlinkStart > 120)) {
+    rightBlinking = false;
+  }
+}
+
+void handleEyeMovement(unsigned long currentTime) {
+  // Change target position occasionally - movement style varies by emotion
+  int moveInterval;
+  switch(currentEmotion) {
+    case SURPRISED: moveInterval = 8000; break; // Less movement
+    case ANGRY: moveInterval = 1000; break;     // Jerky movement
+    case SLEEPY: moveInterval = 10000; break;   // Very little movement
+    default: moveInterval = 3000; break;
+  }
+
+  if (currentTime - lastMove > random(moveInterval, moveInterval + 2000)) {
+    // Movement range varies by emotion
+    int rangeX, rangeY;
+    switch(currentEmotion) {
+      case SURPRISED: rangeX = 2; rangeY = 2; break;  // Small movements
+      case ANGRY: rangeX = 8; rangeY = 6; break;      // Big, dramatic movements
+      case SLEEPY: rangeX = 3; rangeY = 2; break;     // Lazy movements
+      default: rangeX = 6; rangeY = 4; break;
+    }
+    
+    targetX = random(-rangeX, rangeX + 1);
+    targetY = random(-rangeY, rangeY + 1);
+    lastMove = currentTime;
+  }
+  
+  // Smooth movement toward target
+  float moveSpeed = (currentEmotion == SLEEPY) ? 0.1 : 0.3; // Slow for sleepy
+  leftPupilX += (targetX - leftPupilX) * moveSpeed;
+  leftPupilY += (targetY - leftPupilY) * moveSpeed;
+  rightPupilX += (targetX - rightPupilX) * moveSpeed;
+  rightPupilY += (targetY - rightPupilY) * moveSpeed;
+}
+
+void drawTwoEyes() {
+  display.clearDisplay();
+  
+  // Draw eyebrows based on emotion
+  drawEyebrows();
+  
+  // Draw left eye
+  if (!leftBlinking) {
+    drawOpenEye(leftEyeX, eyeY, leftPupilX, leftPupilY);
+  } else {
+    drawBlinkingEye(leftEyeX, eyeY, leftBlinkStart);
+  }
+  
+  // Draw right eye
+  if (!rightBlinking) {
+    drawOpenEye(rightEyeX, eyeY, rightPupilX, rightPupilY);
+  } else {
+    drawBlinkingEye(rightEyeX, eyeY, rightBlinkStart);
+  }
+  
+  // Draw mouth based on emotion
+  drawMouth();
+  
+  // Display current emotion (optional)
+  displayEmotionText();
+  
+  display.display();
+}
+
+// Fixed eyebrow drawing functions
+void drawEyebrows() {
+  int leftBrowX = leftEyeX;
+  int rightBrowX = rightEyeX;
+  int browY = eyeY - eyeRadius - 8;
+  
+  switch(currentEmotion) {
+    case HAPPY:
+      // Curved up eyebrows (using multiple lines)
+      drawSmile(leftBrowX, browY + 2, 8, true);
+      drawSmile(rightBrowX, browY + 2, 8, true);
+      break;
+      
+    case SAD:
+      // Slanted down eyebrows
+      display.drawLine(leftBrowX - 8, browY + 2, leftBrowX + 8, browY, SSD1306_WHITE);
+      display.drawLine(rightBrowX - 8, browY, rightBrowX + 8, browY + 2, SSD1306_WHITE);
+      break;
+      
+    case ANGRY:
+      // Angled down eyebrows (V-shaped)
+      display.drawLine(leftBrowX - 8, browY - 1, leftBrowX, browY + 3, SSD1306_WHITE);
+      display.drawLine(leftBrowX, browY + 3, leftBrowX + 8, browY - 1, SSD1306_WHITE);
+      display.drawLine(rightBrowX - 8, browY - 1, rightBrowX, browY + 3, SSD1306_WHITE);
+      display.drawLine(rightBrowX, browY + 3, rightBrowX + 8, browY - 1, SSD1306_WHITE);
+      break;
+      
+    case SURPRISED:
+      // Arched eyebrows (using circle segments)
+      display.drawLine(leftBrowX - 6, browY - 2, leftBrowX - 2, browY - 3, SSD1306_WHITE);
+      display.drawLine(leftBrowX - 2, browY - 3, leftBrowX + 2, browY - 3, SSD1306_WHITE);
+      display.drawLine(leftBrowX + 2, browY - 3, leftBrowX + 6, browY - 2, SSD1306_WHITE);
+      display.drawLine(rightBrowX - 6, browY - 2, rightBrowX - 2, browY - 3, SSD1306_WHITE);
+      display.drawLine(rightBrowX - 2, browY - 3, rightBrowX + 2, browY - 3, SSD1306_WHITE);
+      display.drawLine(rightBrowX + 2, browY - 3, rightBrowX + 6, browY - 2, SSD1306_WHITE);
+      break;
+      
+    case SLEEPY:
+      // Straight, relaxed eyebrows
+      display.drawFastHLine(leftBrowX - 6, browY, 12, SSD1306_WHITE);
+      display.drawFastHLine(rightBrowX - 6, browY, 12, SSD1306_WHITE);
+      break;
+      
+    default: // NEUTRAL
+      // Slightly curved eyebrows
+      display.drawFastHLine(leftBrowX - 6, browY, 12, SSD1306_WHITE);
+      display.drawFastHLine(rightBrowX - 6, browY, 12, SSD1306_WHITE);
+      break;
+  }
+}
+
+// Helper function to draw curved eyebrows/smile
+void drawSmile(int x, int y, int width, bool isSmile) {
+  int curve = isSmile ? 2 : -2;
+  display.drawLine(x - width, y, x - width/2, y + curve, SSD1306_WHITE);
+  display.drawLine(x - width/2, y + curve, x + width/2, y + curve, SSD1306_WHITE);
+  display.drawLine(x + width/2, y + curve, x + width, y, SSD1306_WHITE);
+}
+
+void drawOpenEye(int centerX, int centerY, float pupilX, float pupilY) {
+  // Draw eye outline
+  display.drawCircle(centerX, centerY, eyeRadius, SSD1306_WHITE);
+  
+  // Fill eye white
+  display.fillCircle(centerX, centerY, eyeRadius - 1, SSD1306_WHITE);
+  
+  // Constrain pupil movement
+  int maxMove = eyeRadius - pupilRadius - 2;
+  int drawPupilX = centerX + constrain(pupilX, -maxMove, maxMove);
+  int drawPupilY = centerY + constrain(pupilY, -maxMove, maxMove);
+  
+  // Draw pupil
+  display.fillCircle(drawPupilX, drawPupilY, pupilRadius, SSD1306_BLACK);
+  
+  // Add sparkle highlight (except for sleepy eyes)
+  if (currentEmotion != SLEEPY) {
+    display.fillCircle(drawPupilX - 1, drawPupilY - 1, 1, SSD1306_WHITE);
+  }
+}
+
+void drawBlinkingEye(int centerX, int centerY, int blinkStart) {
+  float blinkProgress = (millis() - blinkStart) / 120.0;
+  blinkProgress = constrain(blinkProgress, 0.0, 1.0);
+  
+  int eyelidHeight;
+  if (blinkProgress < 0.5) {
+    eyelidHeight = eyeRadius * 2 * (1.0 - blinkProgress * 2);
+  } else {
+    eyelidHeight = eyeRadius * 2 * ((blinkProgress - 0.5) * 2);
+  }
+  
+  eyelidHeight = constrain(eyelidHeight, 2, eyeRadius * 2);
+  int eyelidTop = centerY - (eyelidHeight / 2);
+  
+  display.fillRoundRect(centerX - eyeRadius, eyelidTop, 
+                       eyeRadius * 2, eyelidHeight, 2, SSD1306_WHITE);
+}
+
+void drawMouth() {
+  int mouthX = 64;
+  int mouthY = 50;
+  
+  switch(currentEmotion) {
+    case HAPPY:
+      // Smile (using drawSmile function)
+      drawSmile(mouthX, mouthY, 12, true);
+      break;
+      
+    case SAD:
+      // Frown (using inverted smile)
+      drawSmile(mouthX, mouthY, 12, false);
+      break;
+      
+    case ANGRY:
+      // Straight line mouth
+      display.drawFastHLine(mouthX - 6, mouthY, 12, SSD1306_WHITE);
+      break;
+      
+    case SURPRISED:
+      // Small 'O' mouth
+      display.drawCircle(mouthX, mouthY, 3, SSD1306_WHITE);
+      break;
+      
+    case SLEEPY:
+      // Zzz mouth (snoring)
+      display.drawFastHLine(mouthX - 4, mouthY, 8, SSD1306_WHITE);
+      // Zzz bubbles
+      display.drawPixel(mouthX + 6, mouthY - 1, SSD1306_WHITE);
+      display.drawPixel(mouthX + 8, mouthY - 2, SSD1306_WHITE);
+      display.drawPixel(mouthX + 10, mouthY - 1, SSD1306_WHITE);
+      break;
+      
+    default: // NEUTRAL
+      // Neutral straight line
+      display.drawFastHLine(mouthX - 4, mouthY, 8, SSD1306_WHITE);
+      break;
+  }
+}
+
+void displayEmotionText() {
+  // Show current emotion at bottom of screen
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(40, 56);
+  display.print(getEmotionName(currentEmotion));
+}
